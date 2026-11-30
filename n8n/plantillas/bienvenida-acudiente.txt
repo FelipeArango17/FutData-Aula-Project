@@ -1,0 +1,18 @@
+Hola, {{nombre}}:
+
+La Asociación Deportiva Prado Fútbol Club inscribió a tu deportista en
+FutData. Para entrar, primero crea tu contraseña en este enlace:
+
+    {{enlace}}
+
+Este enlace vence en {{vigencia}} y sirve una sola vez. Si venció, entra a
+FutData, pulsa «¿Olvidaste tu contraseña?» en el inicio de sesión y
+recibirás un enlace nuevo.
+
+¿No esperabas este correo? Ignóralo; nadie podrá entrar a la cuenta sin
+crear la contraseña con este enlace.
+El enlace es personal y sirve una sola vez: no lo reenvíes.
+
+--
+Asociación Deportiva Prado Fútbol Club · FutData
+Este es un correo automático, por favor no lo respondas.

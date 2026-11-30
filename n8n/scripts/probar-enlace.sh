@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Prueba el evento ENLACE_CONTRASENA del webhook de notificaciones de FutData (alta de entrenador, regla 9).
+# Prueba el evento ENLACE_CONTRASENA del webhook de notificaciones de FutData (alta de entrenador y de acudiente nuevo, regla 9).
+# Prueba las dos plantillas, BIENVENIDA_ENTRENADOR y BIENVENIDA_ACUDIENTE: el caso válido de cada una envía un correo.
 # Uso (desde cualquier carpeta):  bash n8n/scripts/probar-enlace.sh [--probar-falla]
 # Lee N8N_BASE_URL, N8N_WEBHOOK_TOKEN y CORREO_PRUEBA de n8n/.env.
 # ENLACE_CONTRASENA es síncrono: n8n envía el correo y después responde 200 (o 502 si el SMTP falla).
@@ -42,8 +43,10 @@ fi
 
 fallos=0
 
-# Envía un POST y compara el código HTTP. El cuerpo llega por stdin como bytes UTF-8.
+# Envía un POST y compara el código HTTP (el esperado puede ser varios separados por |, por ejemplo 401|403).
+# El cuerpo llega por stdin como bytes UTF-8.
 # Espera hasta TIEMPO_MAX segundos (30 por defecto: el envío es síncrono).
+# Si se define CONTIENE, la respuesta además debe incluir ese texto.
 probar() {
   local nombre="$1" esperado="$2"; shift 2
   local salida codigo tiempo="${TIEMPO_MAX:-30}"
@@ -54,7 +57,10 @@ probar() {
     return
   fi
   codigo="${salida##*$'\n'}"
-  if [[ "$codigo" == "$esperado" ]]; then
+  if [[ "|$esperado|" == *"|$codigo|"* && -n "${CONTIENE:-}" && "${salida%$'\n'*}" != *"$CONTIENE"* ]]; then
+    echo "FALLA $nombre -> $codigo, pero la respuesta no incluye \"$CONTIENE\": ${salida%$'\n'*}"
+    fallos=$((fallos + 1))
+  elif [[ "|$esperado|" == *"|$codigo|"* ]]; then
     echo "OK    $nombre -> $codigo ${salida%$'\n'*}"
   else
     echo "FALLA $nombre -> esperaba $esperado, recibió $codigo ${salida%$'\n'*}"
@@ -93,16 +99,19 @@ revisar_log() {
   fi
 }
 
-# Datos del evento con un campo cambiado: datos_con '"correo":"x"' reemplaza ese campo.
+# Datos del evento con campos cambiados: datos_con 'correo="x"' 'nombre="y"' reemplaza esos campos (valores JSON).
 datos_con() {
   local plantilla='"BIENVENIDA_ENTRENADOR"' correo="\"$CORREO\"" nombre='"Entrenador de prueba"' enlace="\"$ENLACE\"" vigencia=1
-  case "${1:-}" in
-    plantilla=*) plantilla="${1#plantilla=}" ;;
-    correo=*) correo="${1#correo=}" ;;
-    nombre=*) nombre="${1#nombre=}" ;;
-    enlace=*) enlace="${1#enlace=}" ;;
-    vigencia=*) vigencia="${1#vigencia=}" ;;
-  esac
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      plantilla=*) plantilla="${arg#plantilla=}" ;;
+      correo=*) correo="${arg#correo=}" ;;
+      nombre=*) nombre="${arg#nombre=}" ;;
+      enlace=*) enlace="${arg#enlace=}" ;;
+      vigencia=*) vigencia="${arg#vigencia=}" ;;
+    esac
+  done
   printf '{"evento":"ENLACE_CONTRASENA","datos":{"plantilla":%s,"correo":%s,"nombre":%s,"enlace":%s,"vigenciaHoras":%s}}' \
     "$plantilla" "$correo" "$nombre" "$enlace" "$vigencia"
 }
@@ -110,16 +119,23 @@ datos_con() {
 echo "Webhook: $URL"
 
 VALIDO="$(datos_con)"
+ACUDIENTE=('plantilla="BIENVENIDA_ACUDIENTE"' 'nombre="Acudiente de prueba"')
+VALIDO_ACUDIENTE="$(datos_con "${ACUDIENTE[@]}")"
 
 if (( ! PROBAR_FALLA )); then
   probar "Enlace válido (envía el correo)" 200 -H "X-FutData-Token: $TOKEN" <<<"$VALIDO"
+  probar "Acudiente: enlace válido (envía el correo)" 200 -H "X-FutData-Token: $TOKEN" <<<"$VALIDO_ACUDIENTE"
 fi
 
-probar "Sin token" 401 <<<"$VALIDO"
+# Sin token: 401 en el flujo local y 403 en Cloud (Header Auth en el Webhook responde antes de ejecutar nodos).
+probar "Sin token" "401|403" <<<"$VALIDO"
+probar "Acudiente: sin token" "401|403" <<<"$VALIDO_ACUDIENTE"
 
 probar "Evento inválido" 400 -H "X-FutData-Token: $TOKEN" <<<"${VALIDO/ENLACE_CONTRASENA/EVENTO_INEXISTENTE}"
 
-probar "Datos inválidos: plantilla no permitida" 400 -H "X-FutData-Token: $TOKEN" <<<"$(datos_con 'plantilla="OTRA"')"
+# El detalle del 400 lista las plantillas permitidas: si falta BIENVENIDA_ACUDIENTE, n8n tiene el flujo viejo.
+CONTIENE='BIENVENIDA_ENTRENADOR, BIENVENIDA_ACUDIENTE' \
+  probar "Datos inválidos: plantilla no permitida" 400 -H "X-FutData-Token: $TOKEN" <<<"$(datos_con 'plantilla="OTRA"')"
 probar "Datos inválidos: correo inválido" 400 -H "X-FutData-Token: $TOKEN" <<<"$(datos_con 'correo="sin-arroba"')"
 probar "Datos inválidos: sin nombre" 400 -H "X-FutData-Token: $TOKEN" <<<"$(datos_con 'nombre=""')"
 probar "Datos inválidos: enlace sin http(s)" 400 -H "X-FutData-Token: $TOKEN" \
@@ -127,11 +143,21 @@ probar "Datos inválidos: enlace sin http(s)" 400 -H "X-FutData-Token: $TOKEN" \
 probar "Datos inválidos: vigenciaHoras no numérico" 400 -H "X-FutData-Token: $TOKEN" <<<"$(datos_con 'vigencia="una"')"
 probar "Datos inválidos: vigenciaHoras 0" 400 -H "X-FutData-Token: $TOKEN" <<<"$(datos_con 'vigencia=0')"
 
+probar "Acudiente: correo inválido" 400 -H "X-FutData-Token: $TOKEN" <<<"$(datos_con "${ACUDIENTE[@]}" 'correo="sin-arroba"')"
+probar "Acudiente: sin nombre" 400 -H "X-FutData-Token: $TOKEN" <<<"$(datos_con "${ACUDIENTE[@]}" 'nombre=""')"
+probar "Acudiente: enlace sin http(s)" 400 -H "X-FutData-Token: $TOKEN" \
+  <<<"$(datos_con "${ACUDIENTE[@]}" 'enlace="ftp://example.test/crear-contrasena?token=PRUEBA"')"
+probar "Acudiente: vigenciaHoras no numérico" 400 -H "X-FutData-Token: $TOKEN" <<<"$(datos_con "${ACUDIENTE[@]}" 'vigencia="una"')"
+probar "Acudiente: vigenciaHoras 0" 400 -H "X-FutData-Token: $TOKEN" <<<"$(datos_con "${ACUDIENTE[@]}" 'vigencia=0')"
+
 if (( PROBAR_FALLA )); then
   antes="$(leer_log | wc -l)"
   # Síncrono: n8n intenta el envío, registra la falla y responde 502. El rechazo del SMTP puede tardar ~20 s
   # con Docker Desktop (hasta 2 min si el host no responde).
   TIEMPO_MAX=150 probar "Falla de envío SMTP" 502 -H "X-FutData-Token: $TOKEN" <<<"$VALIDO"
+  revisar_log "$antes"
+  antes="$(leer_log | wc -l)"
+  TIEMPO_MAX=150 probar "Acudiente: falla de envío SMTP" 502 -H "X-FutData-Token: $TOKEN" <<<"$VALIDO_ACUDIENTE"
   revisar_log "$antes"
 fi
 
@@ -142,5 +168,5 @@ fi
 if (( PROBAR_FALLA )); then
   echo 'Todas las pruebas pasaron. Restaura el puerto de la credencial "SMTP FutData".'
 else
-  echo "Todas las pruebas pasaron. Revisa la bandeja de $CORREO (el enlace es falso: no lo abras esperando que funcione)."
+  echo "Todas las pruebas pasaron. Revisa la bandeja de $CORREO: deben llegar 2 correos, entrenador y acudiente (el enlace es falso: no lo abras esperando que funcione)."
 fi
