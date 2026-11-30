@@ -12,7 +12,7 @@ Definir cómo el backend (Spring Boot) le pide a n8n que envíe una notificació
 | :--- | :--- | :--- | :--- |
 | `CODIGO_2FA` | HU-036 | Asíncrona: `202` | Código de verificación al iniciar sesión |
 | `CAMBIO_ENTRENAMIENTO` | HU-026 (CU-05) | Asíncrona: `202` | Aviso al entrenador, los jugadores y los acudientes cuando se crea, modifica o cancela un entrenamiento |
-| `ENLACE_CONTRASENA` | Regla 9 (alta de entrenador y su reenvío) | **Síncrona**: `200` o `502` | Enlace para que la persona cree su propia contraseña (vence en 1 hora) |
+| `ENLACE_CONTRASENA` | Regla 9 (alta de entrenador y su reenvío; acudiente nuevo en la inscripción única, bloque 2B) | **Síncrona**: `200` o `502` | Enlace para que la persona cree su propia contraseña (vence en 1 hora) |
 | `RECORDATORIO_PAGO` | Regla 14 (cobros por ciclo de ingreso) | Asíncrona: `202` | Recordatorio al acudiente de una mensualidad creada con anticipación. Un correo por acudiente |
 | `DOCUMENTO_RECHAZADO` | Regla 8 (bloque 3, documentos) | Asíncrona: `202` | Aviso al acudiente de que el administrador rechazó un documento de la inscripción de su deportista. Un correo por acudiente. **El backend ya lo envía y el flujo de n8n Cloud con el evento (`n8n/workflows/futdata-notificaciones_cloud.json`) está publicado en n8n Cloud y probado el 5 de noviembre con `probar-documento` (18 casos; 3 correos de prueba recibidos)** |
 
@@ -22,7 +22,7 @@ Definir cómo el backend (Spring Boot) le pide a n8n que envíe una notificació
 | :--- | :--- | :--- |
 | Backend (`AutenticacionServiceImpl`) | Genera el código de 6 dígitos (`GeneradorCodigo`), guarda solo su hash con vigencia de 10 min (`ReglasVerificacion.VIGENCIA_CODIGO`), valida intentos y reenvíos, y llama a `INotificador.notificar(evento, datos)` | Enviar correos |
 | Backend (servicio de entrenamientos, HU-026) | Después de guardar la creación, edición o eliminación de un entrenamiento, resuelve los destinatarios (entrenador, acudientes y deportistas con correo) y llama a `INotificador.notificar("CAMBIO_ENTRENAMIENTO", datos)` | Enviar correos |
-| Backend (`EntrenadorServiceImpl` con `CuentasDeAcceso`) | Crea la cuenta de Supabase Auth sin contraseña, genera el enlace (`hashed_token` de `generate_link`, nunca el `action_link`), lo arma con `FRONTEND_URL` y llama a `INotificador.notificar("ENLACE_CONTRASENA", datos)` después del commit del alta o en el reenvío | Enviar correos |
+| Backend (`EntrenadorServiceImpl` e `InscripcionServiceImpl`, con `CuentasDeAcceso`) | Crea la cuenta de Supabase Auth sin contraseña, genera el enlace (`hashed_token` de `generate_link`, nunca el `action_link`), lo arma con `FRONTEND_URL` y llama a `INotificador.notificar("ENLACE_CONTRASENA", datos)` después del commit del alta (o de la inscripción, si el acudiente es nuevo) o en el reenvío del entrenador | Enviar correos |
 | Backend (`CobrosCicloServiceImpl`) | Al crear una mensualidad con anticipación, resuelve los acudientes con correo del deportista y llama a `INotificador.notificar("RECORDATORIO_PAGO", datos)`, una vez por acudiente | Enviar correos |
 | Backend (`DocumentoServiceImpl`) | Después de confirmar el rechazo de un documento, resuelve los acudientes con correo válido del deportista y llama a `INotificador.notificar("DOCUMENTO_RECHAZADO", datos)`, una vez por acudiente; si falla, el rechazo queda hecho y responde `avisoEnviado: false` | Enviar correos |
 | `N8nClient` (implementa `INotificador`) | Hace el `POST` al webhook de n8n con el secreto compartido | Decidir el contenido del correo |
@@ -139,7 +139,7 @@ Todos los textos de la petición (nombre, categoría, lugar, entrenador, motivo)
 
 ### Evento `ENLACE_CONTRASENA`
 
-El administrador registra un entrenador (o le reenvía el enlace). Después de guardar el alta, el backend pide un correo con el enlace para que la persona cree **su propia** contraseña: no hay contraseña temporal (regla 9). Un solo destinatario.
+El administrador registra un entrenador (o le reenvía el enlace), o inscribe un deportista con un acudiente cuyo correo no tenía cuenta (`POST /api/inscripciones`). Después de guardar el alta o la inscripción, el backend pide un correo con el enlace para que la persona cree **su propia** contraseña: no hay contraseña temporal (regla 9). Un solo destinatario.
 
 ```json
 {
@@ -156,13 +156,15 @@ El administrador registra un entrenador (o le reenvía el enlace). Después de g
 
 | Campo de `datos` | Tipo | Regla |
 | :--- | :--- | :--- |
-| `plantilla` | string | Obligatorio. Una de la lista permitida del nodo `Validar datos ENLACE_CONTRASENA`; hoy solo `BIENVENIDA_ENTRENADOR` (el bloque 2B agregará `BIENVENIDA_ACUDIENTE`) |
+| `plantilla` | string | Obligatorio. Una de la lista permitida del nodo `Validar datos ENLACE_CONTRASENA`: `BIENVENIDA_ENTRENADOR` (alta y reenvío del entrenador) o `BIENVENIDA_ACUDIENTE` (acudiente nuevo en la inscripción única). `BIENVENIDA_ACUDIENTE` solo está en el flujo de Cloud (`n8n/workflows/futdata-notificaciones_cloud.json`); mientras ese flujo no esté publicado en n8n Cloud, n8n responde `400` con esa plantilla. Cualquier otra, `400` con el detalle "plantilla debe ser una de: BIENVENIDA_ENTRENADOR, BIENVENIDA_ACUDIENTE" |
 | `correo` | string | Obligatorio. Correo con formato válido, máximo 254 caracteres |
 | `nombre` | string | Obligatorio, no vacío, máximo 120 caracteres. Se usa en el saludo (n8n lo escapa antes de insertarlo en el HTML) |
 | `enlace` | string | Obligatorio. Empieza por `http://` o `https://`, sin espacios, máximo 2000 caracteres. Es `{FRONTEND_URL}/crear-contrasena?token={hashed_token}`. **Secreto**: quien lo tenga puede crear la contraseña mientras no venza ni se use |
 | `vigenciaHoras` | número | Obligatorio, mayor que 0. Debe coincidir con `CuentasDeAcceso.VIGENCIA_ENLACE_HORAS` (1) y con la vigencia de Supabase Auth (`mailer_otp_exp = 3600`) |
 
 **Correo.** Plantilla `n8n/plantillas/bienvenida-entrenador.html` (y `.txt`), asunto "Bienvenido a FutData: crea tu contraseña". Tiene un botón "Crear mi contraseña", el enlace en texto por si el botón no funciona y la línea "Este enlace vence en 1 hora; si venció, pide al administrador que te lo reenvíe." (n8n escribe "1 hora" o "N horas" según `vigenciaHoras`). El nombre y el enlace se escapan antes de insertarlos en el HTML.
+
+**Correo del acudiente** (`BIENVENIDA_ACUDIENTE`). Plantilla `n8n/plantillas/bienvenida-acudiente.html` (y `.txt`), con el mismo asunto ("Bienvenido a FutData: crea tu contraseña"), el mismo botón "Crear mi contraseña" y el enlace en texto. El texto dice que el club inscribió a su deportista en FutData, sin nombrarlo: el evento no trae el nombre del deportista. Como **no hay reenvío del enlace para acudientes**, la línea del vencimiento no remite al administrador: "Este enlace vence en 1 hora y sirve una sola vez. Si venció, entra a FutData, pulsa «¿Olvidaste tu contraseña?» en el inicio de sesión y recibirás un enlace nuevo." Ese camino (`/recuperar`) es el respaldo también si el correo no llega. Conserva el aviso "¿No esperabas este correo?" y "el enlace es personal". En el flujo de Cloud la envía el nodo `Enviar correo enlace acudiente`, al que llega por el Switch `Plantilla de enlace`; las respuestas (`200`, `400`, `502`) son las mismas que con la plantilla del entrenador.
 
 ### Evento `RECORDATORIO_PAGO`
 

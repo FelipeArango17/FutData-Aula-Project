@@ -1,4 +1,5 @@
-﻿# Prueba el evento ENLACE_CONTRASENA del webhook de notificaciones de FutData (alta de entrenador, regla 9).
+﻿# Prueba el evento ENLACE_CONTRASENA del webhook de notificaciones de FutData (alta de entrenador y de acudiente nuevo, regla 9).
+# Prueba las dos plantillas, BIENVENIDA_ENTRENADOR y BIENVENIDA_ACUDIENTE: el caso válido de cada una envía un correo.
 # Uso (desde cualquier carpeta):  pwsh -File n8n/scripts/probar-enlace.ps1
 #                          o:     powershell -ExecutionPolicy Bypass -File n8n/scripts/probar-enlace.ps1
 # Lee N8N_BASE_URL, N8N_WEBHOOK_TOKEN y CORREO_PRUEBA de n8n/.env.
@@ -36,7 +37,8 @@ if (-not $token -or -not $correo) {
 
 $script:fallos = 0
 
-function Probar([string]$nombre, [int]$esperado, [hashtable]$cuerpo, [hashtable]$cabeceras = @{}, [int]$tiempoMax = 30) {
+# El esperado puede ser varios códigos, por ejemplo @(401, 403). Si se pasa -contiene, la respuesta además debe incluir ese texto.
+function Probar([string]$nombre, [int[]]$esperado, [hashtable]$cuerpo, [hashtable]$cabeceras = @{}, [int]$tiempoMax = 30, [string]$contiene = '') {
     # Se envían bytes UTF-8 para que Windows PowerShell 5.1 no cambie las tildes.
     $bytes = [System.Text.Encoding]::UTF8.GetBytes(($cuerpo | ConvertTo-Json -Depth 5 -Compress))
     $params = @{
@@ -60,11 +62,21 @@ function Probar([string]$nombre, [int]$esperado, [hashtable]$cuerpo, [hashtable]
         }
         $codigo = [int]$_.Exception.Response.StatusCode
         $detalle = $_.ErrorDetails.Message
+        if (-not $detalle -and $_.Exception.Response -is [System.Net.HttpWebResponse]) {
+            # Windows PowerShell 5.1 deja ErrorDetails vacío: se lee el cuerpo de la respuesta.
+            try {
+                $lector = New-Object System.IO.StreamReader($_.Exception.Response.GetResponseStream(), [System.Text.Encoding]::UTF8)
+                $detalle = $lector.ReadToEnd()
+            } catch { }
+        }
     }
-    if ($codigo -eq $esperado) {
+    if ($codigo -in $esperado -and $contiene -and -not "$detalle".Contains($contiene)) {
+        Write-Host "FALLA $nombre -> $codigo, pero la respuesta no incluye `"$contiene`": $detalle" -ForegroundColor Red
+        $script:fallos++
+    } elseif ($codigo -in $esperado) {
         Write-Host "OK    $nombre -> $codigo $detalle" -ForegroundColor Green
     } else {
-        Write-Host "FALLA $nombre -> esperaba $esperado, recibió $codigo $detalle" -ForegroundColor Red
+        Write-Host "FALLA $nombre -> esperaba $($esperado -join ' o '), recibió $codigo $detalle" -ForegroundColor Red
         $script:fallos++
     }
 }
@@ -112,14 +124,27 @@ Write-Host "Webhook: $url"
 $datos = @{ plantilla = 'BIENVENIDA_ENTRENADOR'; correo = $correo; nombre = 'Entrenador de prueba'; enlace = $enlace; vigenciaHoras = 1 }
 $valido = @{ evento = 'ENLACE_CONTRASENA'; datos = $datos }
 $conToken = @{ 'X-FutData-Token' = $token }
+$datosAcudiente = $datos.Clone()
+$datosAcudiente['plantilla'] = 'BIENVENIDA_ACUDIENTE'
+$datosAcudiente['nombre'] = 'Acudiente de prueba'
+$validoAcudiente = @{ evento = 'ENLACE_CONTRASENA'; datos = $datosAcudiente }
 
 if (-not $ProbarFalla) {
     Probar 'Enlace válido (envía el correo)' 200 $valido $conToken
+    Probar 'Acudiente: enlace válido (envía el correo)' 200 $validoAcudiente $conToken
 }
-Probar 'Sin token' 401 $valido
+# Sin token: 401 en el flujo local y 403 en Cloud (Header Auth en el Webhook responde antes de ejecutar nodos).
+Probar 'Sin token' @(401, 403) $valido
+Probar 'Acudiente: sin token' @(401, 403) $validoAcudiente
 Probar 'Evento inválido' 400 @{ evento = 'EVENTO_INEXISTENTE'; datos = $datos } $conToken
+
+# El detalle del 400 lista las plantillas permitidas: si falta BIENVENIDA_ACUDIENTE, n8n tiene el flujo viejo.
+$otra = $datos.Clone()
+$otra['plantilla'] = 'OTRA'
+Probar 'Datos inválidos: plantilla no permitida' 400 @{ evento = 'ENLACE_CONTRASENA'; datos = $otra } $conToken `
+    -contiene 'BIENVENIDA_ENTRENADOR, BIENVENIDA_ACUDIENTE'
+
 $malos = [ordered]@{
-    'Plantilla no permitida'     = @{ plantilla = 'OTRA' }
     'Correo inválido'            = @{ correo = 'sin-arroba' }
     'Sin nombre'                 = @{ nombre = '' }
     'Enlace sin http(s)'         = @{ enlace = 'ftp://example.test/crear-contrasena?token=PRUEBA' }
@@ -131,11 +156,19 @@ foreach ($caso in $malos.Keys) {
     foreach ($campo in $malos[$caso].Keys) { $copia[$campo] = $malos[$caso][$campo] }
     Probar "Datos inválidos: $caso" 400 @{ evento = 'ENLACE_CONTRASENA'; datos = $copia } $conToken
 }
+foreach ($caso in $malos.Keys) {
+    $copia = $datosAcudiente.Clone()
+    foreach ($campo in $malos[$caso].Keys) { $copia[$campo] = $malos[$caso][$campo] }
+    Probar "Acudiente: $caso" 400 @{ evento = 'ENLACE_CONTRASENA'; datos = $copia } $conToken
+}
 if ($ProbarFalla) {
     $antes = (Leer-Log).Count
     # Síncrono: n8n intenta el envío, registra la falla y responde 502. El rechazo del SMTP puede tardar ~20 s
     # con Docker Desktop (hasta 2 min si el host no responde).
     Probar 'Falla de envío SMTP' 502 $valido $conToken 150
+    Revisar-Log $antes
+    $antes = (Leer-Log).Count
+    Probar 'Acudiente: falla de envío SMTP' 502 $validoAcudiente $conToken 150
     Revisar-Log $antes
 }
 
@@ -146,5 +179,5 @@ if ($script:fallos -gt 0) {
 if ($ProbarFalla) {
     Write-Host 'Todas las pruebas pasaron. Restaura el puerto de la credencial "SMTP FutData".'
 } else {
-    Write-Host "Todas las pruebas pasaron. Revisa la bandeja de $correo (el enlace es falso: no lo abras esperando que funcione)."
+    Write-Host "Todas las pruebas pasaron. Revisa la bandeja de ${correo}: deben llegar 2 correos, entrenador y acudiente (el enlace es falso: no lo abras esperando que funcione)."
 }

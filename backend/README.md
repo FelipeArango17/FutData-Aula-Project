@@ -492,7 +492,7 @@ POST /api/inscripciones
 - `deportista`: el mismo objeto que devuelve `POST /api/deportistas`.
 - `acudiente.reutilizado`: ya existía una ficha de acudiente con ese correo; **sus datos no cambian** (los que llegan se ignoran).
 - `acudiente.cuentaCreada`: la inscripción le creó la cuenta de acceso (sin contraseña).
-- `correoEnviado` va **siempre**: `true`, n8n aceptó el correo con el enlace (no garantiza que llegue); `false`, no se pudo enviar, pero la inscripción **sí** quedó hecha; `null`, no había cuenta nueva y no se envió nada. **La plantilla `BIENVENIDA_ACUDIENTE` en n8n Cloud se descartó: n8n responde `400` y, con un acudiente nuevo, sale `false` hasta nuevo aviso.** El acudiente crea su contraseña con "¿Olvidaste tu contraseña?" (`/recuperar`), camino verificado en producción.
+- `correoEnviado` va **siempre**: `true`, n8n aceptó el correo con el enlace (no garantiza que llegue); `false`, no se pudo enviar, pero la inscripción **sí** quedó hecha; `null`, no había cuenta nueva y no se envió nada. **La plantilla `BIENVENIDA_ACUDIENTE` ya está en el flujo de Cloud del repositorio (`n8n/workflows/futdata-notificaciones_cloud.json`), pero falta publicarla en n8n Cloud y verificarla** (ver `docs/PRESENTACION-TECNICA.md` §9.5). Mientras n8n Cloud tenga el flujo anterior, responde `400` y, con un acudiente nuevo, sale `false`; con el flujo nuevo publicado debería salir `true`. Si el enlace vence o el correo no llega, el acudiente crea su contraseña con "¿Olvidaste tu contraseña?" (`/recuperar`), camino verificado en producción.
 - Nunca trae nada de Supabase Auth (ni el id de la cuenta).
 
 ### La cuenta del acudiente

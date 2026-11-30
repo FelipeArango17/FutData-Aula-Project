@@ -27,9 +27,9 @@ public interface INotificador {
      * {@code 502} si no. No usa el {@code 202}. Por eso tiene su propio tiempo de espera
      * ({@code futdata.n8n.timeout-enlace}, 15 s).
      *
-     * <p>Datos: {@code plantilla} (hoy solo {@code BIENVENIDA_ENTRENADOR}), {@code correo}, {@code nombre},
-     * {@code enlace} y {@code vigenciaHoras}. El {@code enlace} es secreto: no se registra en logs ni en el registro
-     * de fallas de n8n.
+     * <p>Datos: {@code plantilla} ({@code BIENVENIDA_ENTRENADOR} o {@code BIENVENIDA_ACUDIENTE}), {@code correo},
+     * {@code nombre}, {@code enlace} y {@code vigenciaHoras}. El {@code enlace} es secreto: no se registra en logs ni
+     * en el registro de fallas de n8n.
      */
     String ENLACE_CONTRASENA = "ENLACE_CONTRASENA";
 

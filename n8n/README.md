@@ -8,20 +8,22 @@ Contrato completo (campos, respuestas, cómo llamarlo desde Spring Boot): [`docs
 | :--- | :--- | :--- | :--- |
 | `CODIGO_2FA` | HU-036 | `202` apenas valida los datos; envía después | Código de verificación a un usuario |
 | `CAMBIO_ENTRENAMIENTO` | HU-026 | `202` apenas valida los datos; envía después | Aviso de entrenamiento creado, modificado o cancelado, un correo por destinatario (hasta 200) |
-| `ENLACE_CONTRASENA` | Regla 9 | **Síncrona**: envía y después responde `200` (o `502` si el SMTP falla) | Enlace para que un entrenador nuevo cree su contraseña (vence en 1 hora) |
+| `ENLACE_CONTRASENA` | Regla 9 | **Síncrona**: envía y después responde `200` (o `502` si el SMTP falla) | Enlace para que un entrenador nuevo (o, en el flujo de Cloud, un acudiente nuevo) cree su contraseña (vence en 1 hora) |
 
 | Archivo | Para qué |
 | :--- | :--- |
 | `docker-compose.yml` | n8n 2.45.4 en Docker para desarrollo local (puerto 5678) |
 | `.env.example` | Variables necesarias. Se copia como `.env` (ignorado por Git) |
 | `workflows/futdata-notificaciones.json` | Flujo `FutData · Notificaciones` para importar |
+| `workflows/futdata-notificaciones_cloud.json` | El mismo flujo para n8n Cloud. Es el que se mantiene: además tiene `RECORDATORIO_PAGO`, `DOCUMENTO_RECHAZADO` y la plantilla `BIENVENIDA_ACUDIENTE` de `ENLACE_CONTRASENA`, que el flujo local no tiene |
 | `plantillas/codigo-2fa.html` / `.txt` | Correo del código 2FA (HTML y texto plano) |
 | `plantillas/cambio-entrenamiento.html` / `.txt` | Aviso de cambio de entrenamiento (HTML y texto plano) |
 | `plantillas/bienvenida-entrenador.html` / `.txt` | Plantilla `BIENVENIDA_ENTRENADOR` de `ENLACE_CONTRASENA`: bienvenida y botón para crear la contraseña |
+| `plantillas/bienvenida-acudiente.html` / `.txt` | Plantilla `BIENVENIDA_ACUDIENTE` de `ENLACE_CONTRASENA` (solo en el flujo de Cloud): el club inscribió a su deportista, botón para crear la contraseña y, si el enlace venció, «¿Olvidaste tu contraseña?» del inicio de sesión |
 | `plantillas/documento-rechazado.html` / `.txt` | Aviso de `DOCUMENTO_RECHAZADO` al acudiente: el documento rechazado, el motivo (con sus saltos de línea) y un botón a la sección de documentos |
 | `scripts/probar-2fa.sh` / `.ps1` | Prueba de `CODIGO_2FA`: caso válido (202), sin token (401), evento inválido (400) y, opcional, falla de envío (202 y línea en el registro) |
 | `scripts/probar-entrenamiento.sh` / `.ps1` | Prueba de `CAMBIO_ENTRENAMIENTO`: creado, modificado, cancelado y duplicados (202), lista vacía, tipo inválido y más de 200 destinatarios (400), sin token (401) y, opcional, falla de envío |
-| `scripts/probar-enlace.sh` / `.ps1` | Prueba de `ENLACE_CONTRASENA` con un enlace falso: caso válido (200), sin token (401), evento inválido (400), seis casos de datos inválidos (400) y, opcional, falla de envío (502 y línea en el registro sin el enlace) |
+| `scripts/probar-enlace.sh` / `.ps1` | Prueba de `ENLACE_CONTRASENA` con un enlace falso y las dos plantillas (`BIENVENIDA_ENTRENADOR` y `BIENVENIDA_ACUDIENTE`): caso válido de cada una (200), sin token de cada una (401 o 403), evento inválido (400), plantilla no permitida (400, con las dos plantillas en el detalle), cinco casos de datos inválidos por plantilla (400) y, opcional, falla de envío de cada una (502 y línea en el registro sin el enlace) |
 | `scripts/probar-documento.sh` / `.ps1` | Prueba de `DOCUMENTO_RECHAZADO` con un enlace falso: tres casos válidos (202: comentario de varias líneas con HTML, nombres neutros y comentario de 300 caracteres), sin token (401 o 403), evento inválido (400), catorce casos de datos inválidos (400, sin datos personales en el detalle) y, opcional, falla de envío (202 y línea en el registro sin el correo, los nombres, el comentario ni el enlace) |
 | `logs/` | Registro de fallas de envío `fallas-notificaciones.jsonl` (los `.jsonl` están ignorados por Git) |
 
@@ -52,6 +54,12 @@ Validar datos ENLACE_CONTRASENA ─► ¿Datos de enlace válidos? ─► Enviar
                                             ▼                           ▼
                                   Responder 400 enlace       (registro de fallas) ─► Responder 502
 
+Rama enlace en el flujo de Cloud (un Switch por plantilla antes del envío):
+¿Datos de enlace válidos? ─► Plantilla de enlace (Switch) ─┬─ BIENVENIDA_ENTRENADOR ─► Enviar correo enlace ───────────┬─► Responder 200 enlace
+                                                           ├─ BIENVENIDA_ACUDIENTE ──► Enviar correo enlace acudiente ─┘
+                                                           └─ Otra ──────────────────► Responder 400 enlace
+                         (error SMTP de cualquiera de los dos envíos ─► registro de fallas ─► Responder 502)
+
 Registro de fallas (común):
 Armar registro de falla ─► Serializar línea JSONL ─► Convertir a archivo ─► Guardar falla en log ─► ¿Responder 502? ─► Responder 502 (eventos síncronos: ENLACE_CONTRASENA)
                                                                                                          │ CODIGO_2FA o CAMBIO_ENTRENAMIENTO
@@ -63,8 +71,9 @@ La rama de error SMTP agrega una línea al [registro de fallas](#registro-de-fal
 
 **Rama `ENLACE_CONTRASENA`:**
 
-- **Validar datos ENLACE_CONTRASENA** (nodo *Code*) revisa que `plantilla` esté en la lista permitida (hoy solo `BIENVENIDA_ENTRENADOR`), el formato de `correo`, que `nombre` no esté vacío, que `enlace` empiece por `http://` o `https://` sin espacios y que `vigenciaHoras` sea un número mayor que 0. Escapa el nombre y el enlace para el HTML y arma el texto de la vigencia ("1 hora" o "N horas"). Nunca lanza errores: devuelve `valido` y `detalle`, y `detalle` nunca trae el correo, el nombre ni el enlace.
-- **Enviar correo enlace** envía la plantilla `BIENVENIDA_ENTRENADOR` (ver [Cambiar el correo](#cambiar-el-correo)) y **después** **Responder 200 enlace** responde `{"enviado": true}`. Si el SMTP falla, su salida de error va al registro de fallas y termina en **Responder 502**.
+- **Validar datos ENLACE_CONTRASENA** (nodo *Code*) revisa que `plantilla` esté en la lista permitida (`PLANTILLAS`: en el flujo de Cloud, `BIENVENIDA_ENTRENADOR` y `BIENVENIDA_ACUDIENTE`; en el local, solo `BIENVENIDA_ENTRENADOR`), el formato de `correo`, que `nombre` no esté vacío, que `enlace` empiece por `http://` o `https://` sin espacios y que `vigenciaHoras` sea un número mayor que 0. Escapa el nombre y el enlace para el HTML y arma el texto de la vigencia ("1 hora" o "N horas"). En el flujo de Cloud también devuelve `plantilla`, para el Switch. Nunca lanza errores: devuelve `valido` y `detalle`, y `detalle` nunca trae el correo, el nombre ni el enlace.
+- **Plantilla de enlace** (nodo *Switch*, solo en el flujo de Cloud) envía `BIENVENIDA_ENTRENADOR` a **Enviar correo enlace** y `BIENVENIDA_ACUDIENTE` a **Enviar correo enlace acudiente**. Su salida "Otra" va a **Responder 400 enlace**; no debería usarse, porque la validación ya rechaza cualquier otra plantilla, pero si la lista y el Switch se desalinean el webhook responde `400` en vez de quedarse sin respuesta.
+- **Enviar correo enlace** envía la plantilla `BIENVENIDA_ENTRENADOR` y **Enviar correo enlace acudiente** la `BIENVENIDA_ACUDIENTE` (ver [Cambiar el correo](#cambiar-el-correo)); **después** **Responder 200 enlace** responde `{"enviado": true}`. Si el SMTP falla, la salida de error de cualquiera de los dos va al registro de fallas y termina en **Responder 502**.
 - Es síncrona porque el backend necesita saber si el correo salió (`correoEnviado` en el alta, error en el reenvío). El backend espera hasta 15 s solo en este evento; el envío tarda ~3 s.
 - **El enlace es secreto**: el registro de fallas lo reemplaza por `[enlace]`, igual que cualquier `token=...`.
 
@@ -212,14 +221,15 @@ pwsh -File scripts/probar-enlace.ps1
 powershell -File scripts/probar-enlace.ps1
 ```
 
-Deben salir nueve líneas `OK`:
+Prueba las dos plantillas (`BIENVENIDA_ENTRENADOR` y `BIENVENIDA_ACUDIENTE`; la del acudiente solo existe en el flujo de Cloud). Deben salir dieciséis líneas `OK` y llegar dos correos a `CORREO_PRUEBA`:
 
 | Caso | Espera |
 | :--- | :--- |
-| Enlace válido con `CORREO_PRUEBA` (envía el correo) | `200` con `{"enviado": true}` |
-| Sin token | `401` |
+| Enlace válido con `CORREO_PRUEBA` (envía el correo), una vez por plantilla | `200` con `{"enviado": true}` |
+| Sin token, una vez por plantilla | `401` en el flujo local; `403` en Cloud (*Header Auth* del Webhook) |
 | Evento inválido | `400` |
-| Datos inválidos: plantilla no permitida, correo inválido, sin nombre, enlace sin `http(s)`, `vigenciaHoras` no numérico y `vigenciaHoras` 0 | `400` cada uno |
+| Plantilla no permitida (`OTRA`) | `400`, y el `detalle` debe listar `BIENVENIDA_ENTRENADOR, BIENVENIDA_ACUDIENTE`; si no, n8n tiene publicado el flujo viejo |
+| Datos inválidos, una vez por plantilla: correo inválido, sin nombre, enlace sin `http(s)`, `vigenciaHoras` no numérico y `vigenciaHoras` 0 | `400` cada uno |
 
 Como el evento es síncrono, el `200` ya confirma que el SMTP aceptó el correo. El enlace del script es **falso** (`https://example.test/crear-contrasena?token=PRUEBA`): el correo llega con el botón, pero no lleva a ningún lado.
 
@@ -251,7 +261,7 @@ Comprueba que una falla real del SMTP quede en el [registro de fallas](#registro
 
    En `probar-entrenamiento` se omiten los cuatro casos que envían correos. Corren los cuatro casos de error (`400` y `401`) y *Falla de envío SMTP (responde 202 igual)*, con dos destinatarios: `CORREO_PRUEBA` y el mismo con `+falla` antes de la `@`. Ese caso espera `202` de inmediato, porque n8n responde antes de enviar. Después el script espera hasta 150 s (cada rechazo tarda ~21 s y los envíos van uno tras otro) a que aparezcan **dos** líneas `CAMBIO_ENTRENAMIENTO` en el log, una por destinatario, lo que muestra que la falla del primero no frenó al segundo. Revisa que sean JSON con los cinco campos y que no tengan ninguno de los dos correos completos ni el token. Deben salir seis líneas `OK`.
 
-   En `probar-enlace` se omite el caso *Enlace válido*. Corren los ocho casos de error (`400` y `401`) y *Falla de envío SMTP*, que espera **`502`**, porque el evento es síncrono: n8n intenta enviar, escribe la línea y después responde (hasta 150 s, por la demora del rechazo). Luego revisa la línea `ENLACE_CONTRASENA` nueva: JSON con los cinco campos y **sin** el enlace, sin `token=`, sin `example.test`, sin el `CORREO_PRUEBA` completo y sin el token del webhook. Deben salir diez líneas `OK`. Con el SMTP roto el backend real agotaría sus 15 s antes del `502`; para él es lo mismo: el correo no salió.
+   En `probar-enlace` se omiten los dos casos *Enlace válido*. Corren los catorce casos de error (`400`, y `401` o `403`) y *Falla de envío SMTP* una vez por plantilla, que espera **`502`**, porque el evento es síncrono: n8n intenta enviar, escribe la línea y después responde (hasta 150 s, por la demora del rechazo). Después de cada una revisa la línea `ENLACE_CONTRASENA` nueva: JSON con los cinco campos y **sin** el enlace, sin `token=`, sin `example.test`, sin el `CORREO_PRUEBA` completo y sin el token del webhook. Deben salir dieciocho líneas `OK`. Con el SMTP roto el backend real agotaría sus 15 s antes del `502`; para él es lo mismo: el correo no salió.
 4. **Restaura el puerto** de la credencial (`465`, o `587`) y vuelve a correr los scripts sin el parámetro para confirmar los `202` y `200` y que lleguen los correos.
 
 Los scripts leen el log desde `n8n/logs/` en tu equipo, así que solo sirven con el n8n de este `docker-compose.yml`.
@@ -358,7 +368,14 @@ create index fallas_notificacion_fecha_idx on fallas_notificacion (fecha desc);
 
 La fecha y la hora se escriben en formato colombiano (`miércoles 4 de noviembre de 2026`, `4:00 p. m.`, zona `America/Bogota`). Todos los textos de la petición se escapan para HTML antes de insertarlos. Si cambias una plantilla, pega su contenido nuevo en la constante correspondiente del nodo y exporta el flujo.
 
-`plantillas/bienvenida-entrenador.html` y `.txt` son la fuente de la plantilla `BIENVENIDA_ENTRENADOR` de `ENLACE_CONTRASENA`. El nodo **Enviar correo enlace** tiene una copia con estos marcadores reemplazados por expresiones de n8n:
+`ENLACE_CONTRASENA` tiene dos plantillas, con el mismo asunto ("Bienvenido a FutData: crea tu contraseña") y los mismos marcadores. Cada nodo de envío tiene una copia de la suya:
+
+| Plantilla | Fuente | Nodo con la copia | Qué cambia |
+| :--- | :--- | :--- | :--- |
+| `BIENVENIDA_ENTRENADOR` | `plantillas/bienvenida-entrenador.html` y `.txt` | **Enviar correo enlace** | "te registró como entrenador"; si el enlace venció, que el administrador lo reenvíe |
+| `BIENVENIDA_ACUDIENTE` (solo en el flujo de Cloud) | `plantillas/bienvenida-acudiente.html` y `.txt` | **Enviar correo enlace acudiente** | "inscribió a tu deportista" (sin su nombre: el evento no lo trae); si el enlace venció, «¿Olvidaste tu contraseña?» del inicio de sesión, porque no hay reenvío para acudientes |
+
+En las dos, los marcadores se reemplazan por expresiones de n8n:
 
 | Marcador | En el HTML | En el texto |
 | :--- | :--- | :--- |
@@ -366,7 +383,7 @@ La fecha y la hora se escriben en formato colombiano (`miércoles 4 de noviembre
 | `{{enlace}}` | `$json.enlaceHtml` (escapado, también en el `href`) | `$json.enlace` |
 | `{{vigencia}}` | `$json.vigencia`: "1 hora" o "N horas", según `vigenciaHoras` | igual |
 
-Los arma **Validar datos ENLACE_CONTRASENA**. Si cambias la plantilla, actualiza también el HTML y el texto de ese nodo y exporta el flujo. **Plantilla nueva** (por ejemplo `BIENVENIDA_ACUDIENTE` en el bloque 2B): agrégala a la lista `PLANTILLAS` del nodo de validación y dale su propio nodo de envío (o un Switch por `plantilla` antes del envío), con la salida de éxito a **Responder 200 enlace** y la de error a **Armar registro de falla**.
+Los arma **Validar datos ENLACE_CONTRASENA**. Si cambias una plantilla, actualiza también el HTML y el texto de su nodo de envío y exporta el flujo. **Plantilla nueva** (así se agregó `BIENVENIDA_ACUDIENTE`): agrégala a la lista `PLANTILLAS` del nodo de validación y como regla del Switch **Plantilla de enlace**, y dale su propio nodo de envío, con la salida de éxito a **Responder 200 enlace** y la de error a **Armar registro de falla**; después agrega sus casos a `scripts/probar-enlace.*`.
 
 ## Comandos útiles
 
