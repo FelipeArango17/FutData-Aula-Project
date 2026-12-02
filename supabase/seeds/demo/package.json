@@ -1,0 +1,8 @@
+{
+  "name": "futdata-demo-seed",
+  "private": true,
+  "type": "module",
+  "description": "Limpia la base de FutData y la siembra con un club ficticio para grabar la demo",
+  "scripts": { "simulacro": "node demo-seed.mjs", "ejecutar": "node demo-seed.mjs --ejecutar" },
+  "dependencies": { "@supabase/supabase-js": "^2.45.0", "pg": "^8.12.0" }
+}
