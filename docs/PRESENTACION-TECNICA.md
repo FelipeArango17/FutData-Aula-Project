@@ -20,7 +20,8 @@ Una aplicación **sin maquetas**: cada pantalla del menú de cada rol se conecta
 |---|---|
 | Omar Támara | Backend (Spring Boot, base de datos, n8n) |
 | Felipe Arango | Frontend y backend de pagos (Wompi) |
-| Juan Sebastián | Apoyo: colección Postman (HU-057) y revisión de PR. Ya no está en la ruta crítica |
+
+Juan Sebastián salió del equipo (2 de diciembre de 2026): el trabajo es de Omar y Felipe, y la revisión de cada PR la hace el otro. La colección Postman (HU-057), que tenía él, queda por asignar (9.6).
 
 Trabajo distribuido en Azure DevOps. Código en GitHub (`FelipeArango17/FutData-Aula-Project`), ramas desde `develop`, un PR por bloque.
 
@@ -162,7 +163,7 @@ Los entrenadores nombrados todavía no existen en la base: al crearlos se les as
 
 ## 8. API
 
-Los endpoints existentes están en `backend/README.md` y en la colección Postman (HU-057, pendiente).
+Los endpoints existentes están en `backend/README.md` y en la colección Postman (HU-057, pendiente y sin responsable desde la salida de Juan Sebastián).
 
 **Ya implementados (todos en `develop`):**
 
@@ -514,7 +515,7 @@ Estos módulos no estaban en el plan anterior. Ya no son maquetas: los que se en
 
 ### 9.6 Reparto del trabajo pendiente (2 de diciembre de 2026)
 
-Omar y Felipe pueden hacer backend y frontend; **solo Omar hace n8n**, así que todo lo que toca n8n es suyo. Juan Sebastián conserva la colección Postman (HU-057). Torneos no entra (9.0).
+Omar y Felipe pueden hacer backend y frontend; **solo Omar hace n8n**, así que todo lo que toca n8n es suyo. Juan Sebastián salió del equipo, así que la colección Postman (HU-057) queda **por asignar** (decisión abierta). Torneos no entra (9.0).
 
 **Omar Támara**
 
@@ -582,3 +583,4 @@ Omar y Felipe pueden hacer backend y frontend; **solo Omar hace n8n**, así que 
 | 2026-11-30 | **Plantilla `BIENVENIDA_ACUDIENTE` retomada** (paso 6 del 2B; rama `feature/plantilla-bienvenida-acudiente`, pendiente de merge), sin cambios en el código del backend ni migración. Plantilla `n8n/plantillas/bienvenida-acudiente.html` y `.txt` (si el enlace vence, remite a «¿Olvidaste tu contraseña?», porque no hay reenvío para acudientes). En `n8n/workflows/futdata-notificaciones_cloud.json`: `BIENVENIDA_ACUDIENTE` en la lista de `Validar datos ENLACE_CONTRASENA`, que ahora también devuelve `plantilla`; Switch nuevo `Plantilla de enlace` y nodo `Enviar correo enlace acudiente` (éxito a `Responder 200 enlace`; error al registro de fallas y `Responder 502`); `Enviar correo enlace` del entrenador sin cambios; el flujo local no se toca. `probar-enlace.sh` y `.ps1` prueban las dos plantillas, exigen que el `400` de una plantilla no permitida liste las dos y aceptan `401` o `403` sin token (Cloud responde `403`). Se quita "descartada" de la regla 9, §8, 9.0, 9.1 y 9.1.3, y se actualizan `n8n/README.md`, el contrato del webhook, `backend/README.md` y el Javadoc de `INotificador`. **Pendiente:** publicar el flujo en n8n Cloud y verificar de punta a punta (9.5); hasta entonces, con un acudiente nuevo, `correoEnviado: false` y el acceso es por `/recuperar`. |
 | 2026-12-02 | **Plantilla `BIENVENIDA_ACUDIENTE` publicada y verificada de punta a punta.** El flujo de n8n Cloud con la plantilla se publicó el 30 de noviembre, con copia de respaldo del flujo anterior; `probar-enlace.ps1` pasó las 16 pruebas contra Cloud. Después, la inscripción real con un acudiente de correo nuevo dio `correoEnviado: true`, el correo llegó, `/crear-contrasena` permitió crear la contraseña y el acceso con 2FA funcionó. Se actualizan la regla 9, §3 (despliegue), §8, 9.0, 9.1, 9.1.3 y 9.5, y el encabezado. `/recuperar` queda de respaldo si el enlace vence. **Pendiente:** fusionar `feature/plantilla-bienvenida-acudiente` a `develop`; el estado del cron de cobros y de los datos de prueba (9.5) no se tocó en esta versión. |
 | 2026-12-02 | **Torneos descartado y trabajo pendiente repartido.** El sistema ya no gestiona torneos: se elimina el módulo (9.0, 9.2 bloque 8) y se conserva solo el tipo de cobro `TORNEO` (regla 13); queda por revisar si la tabla `inscripcion_torneo` sigue haciendo falta. Nueva sección 9.6 con el reparto entre Omar (todo lo de n8n, documentos, horario, reenvío del enlace, avisos dentro de la app y este documento) y Felipe (inscripción pública, respaldo, pagos, asistencia, deuda técnica y la limpieza de Torneos). Avisos dentro de la app pasan a Omar y respaldo a Felipe (9.2); se resuelve el pendiente "confirmar el reparto de los bloques 7 a 10" (9.5); el bloque 4B de 9.1 pasa a **Hecho**. |
+| 2026-12-02 | **Juan Sebastián sale del equipo.** Se quita de la tabla del equipo (§2); el trabajo queda entre Omar y Felipe, que se revisan los PR. La colección Postman (HU-057) queda por asignar (9.6). |
